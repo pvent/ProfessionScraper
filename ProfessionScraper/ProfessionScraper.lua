@@ -10,7 +10,8 @@ end
 function ns.ScrapeActiveProfession()
     local charName = UnitName("player")
     local realmName = GetRealmName()
-    local profName, count = nil, 0
+    local profName, count, uncached = nil, 0, 0
+    local recipes = {}
 
     ProfessionScraperDB[realmName] = ProfessionScraperDB[realmName] or {}
     ProfessionScraperDB[realmName][charName] = ProfessionScraperDB[realmName][charName] or {}
@@ -19,7 +20,11 @@ function ns.ScrapeActiveProfession()
     if TradeSkillFrame and TradeSkillFrame:IsShown() then
         profName = GetTradeSkillLine()
         if profName and profName ~= "UNKNOWN" then
-            ProfessionScraperDB[realmName][charName][profName] = {}
+            -- Filtered-out and collapsed recipes are invisible to the API
+            if SetTradeSkillSubClassFilter then SetTradeSkillSubClassFilter(0, 1, 1) end
+            if SetTradeSkillInvSlotFilter then SetTradeSkillInvSlotFilter(0, 1, 1) end
+            if TradeSkillOnlyShowMakeable then TradeSkillOnlyShowMakeable(false) end
+            if ExpandTradeSkillSubClass then ExpandTradeSkillSubClass(0) end
 
             local numSkills = GetNumTradeSkills()
             for i = 1, numSkills do
@@ -35,13 +40,18 @@ function ns.ScrapeActiveProfession()
                     local numReagents = GetTradeSkillNumReagents(i)
                     for r = 1, numReagents do
                         local reagentName, _, reagentCount = GetTradeSkillReagentInfo(i, r)
-                        if reagentName then
-                            table.insert(matsList, reagentName .. " (" .. reagentCount .. ")")
+                        if not reagentName then
+                            -- Not cached by the client yet: keep the item ID rather than dropping it
+                            local reagentLink = GetTradeSkillReagentItemLink(i, r)
+                            local itemId = reagentLink and reagentLink:match("item:(%d+)")
+                            reagentName = "item:" .. (itemId or "?")
+                            uncached = uncached + 1
                         end
+                        table.insert(matsList, reagentName .. " (" .. (reagentCount or "?") .. ")")
                     end
                     local matsString = table.concat(matsList, ", ")
 
-                    ProfessionScraperDB[realmName][charName][profName][skillName] = {
+                    recipes[skillName] = {
                         id = recipeId,
                         mats = matsString
                     }
@@ -54,7 +64,7 @@ function ns.ScrapeActiveProfession()
     elseif CraftFrame and CraftFrame:IsShown() then
         profName = GetCraftName()
         if profName and profName ~= "UNKNOWN" then
-            ProfessionScraperDB[realmName][charName][profName] = {}
+            if ExpandCraftSkillLine then ExpandCraftSkillLine(0) end
 
             local numCrafts = GetNumCrafts()
             for i = 1, numCrafts do
@@ -70,13 +80,18 @@ function ns.ScrapeActiveProfession()
                     local numReagents = GetCraftNumReagents(i)
                     for r = 1, numReagents do
                         local reagentName, _, reagentCount = GetCraftReagentInfo(i, r)
-                        if reagentName then
-                            table.insert(matsList, reagentName .. " (" .. reagentCount .. ")")
+                        if not reagentName then
+                            -- Not cached by the client yet: keep the item ID rather than dropping it
+                            local reagentLink = GetCraftReagentItemLink(i, r)
+                            local itemId = reagentLink and reagentLink:match("item:(%d+)")
+                            reagentName = "item:" .. (itemId or "?")
+                            uncached = uncached + 1
                         end
+                        table.insert(matsList, reagentName .. " (" .. (reagentCount or "?") .. ")")
                     end
                     local matsString = table.concat(matsList, ", ")
 
-                    ProfessionScraperDB[realmName][charName][profName][skillName] = {
+                    recipes[skillName] = {
                         id = recipeId,
                         mats = matsString
                     }
@@ -87,6 +102,11 @@ function ns.ScrapeActiveProfession()
     end
 
     if profName and count > 0 then
+        -- Only replace the previous scrape once a new one succeeded
+        ProfessionScraperDB[realmName][charName][profName] = recipes
+        if uncached > 0 then
+            print("|cffffcc00[ProfessionScraper]|r " .. uncached .. " reagent names were not loaded yet and were saved as item IDs. Run /pscrape again in a few seconds.")
+        end
         print(string.format("|cff00ff00[ProfessionScraper]|r Successfully scraped %d recipes for %s (%s). Opening export window...", count, profName, charName))
         ns.ShowExportWindow()
     else
@@ -150,6 +170,7 @@ function ns.ShowExportWindow()
         end
     end
 
+    table.sort(textLines)
     ns.exportFrame.editBox:SetText(table.concat(textLines, "\n"))
     ns.exportFrame:Show()
     ns.exportFrame.editBox:HighlightText()
